@@ -42,7 +42,7 @@ KuroCat tape par petites rafales, lève les yeux pendant une pause de réflexion
   <img src="assets/demo_codex.gif" width="480" alt="KuroCat tape au clavier, réfléchit, puis s’étire quand une coche verte apparaît"/>
 </p>
 
-Cette séquence simule une tâche Codex. L’animation est disponible sous Linux, avec un bouton d’aperçu et des hooks pour suivre les sessions en direct.
+Cette séquence simule une tâche Codex. Sous Linux et dans la version Windows compilée depuis cette branche, vous pouvez lancer un aperçu ou suivre les sessions locales en direct. Si plusieurs tâches sont en cours, le chat continue de travailler jusqu’à la fin de la dernière. Une interruption arrête la tâche concernée sans afficher la coche verte.
 
 ## Ce que fait KuroCat
 
@@ -57,7 +57,7 @@ Cette séquence simule une tâche Codex. L’animation est disponible sous Linux
 <summary>🎮 Capture clavier et souris selon le système</summary>
 
 - **macOS** utilise `IOHIDManager` et `CGEventTap`. Il prend en charge les touches maintenues, les combinaisons, les touches de modification (`⌘`, `⇧`, `⌥`, `⌃`, `Fn`), les flèches et les touches `F1` à `F12`.
-- **Windows** utilise `Raw Input` (`RIDEV_INPUTSINK`) pour capter les codes matériels du clavier et les petits mouvements de souris, y compris dans les jeux DirectX et Vulkan compatibles.
+- **Windows** utilise `Raw Input` (`RIDEV_INPUTSINK`) pour capter les codes matériels du clavier et les petits mouvements de souris, y compris dans les jeux DirectX et Vulkan compatibles. Les pattes suivent la position physique des touches. Les lettres du clavier miniature et des badges suivent la disposition de la fenêtre active, par exemple AZERTY ou QWERTY.
 - **Linux, UOS et Kylin** utilisent `XInput2` sous X11 et `evdev` lorsque l’utilisateur a accès aux périphériques d’entrée. Sous X11, la capture fonctionne sans `sudo` sur UOS, Deepin et Ubuntu.
 
 </details>
@@ -163,11 +163,19 @@ Pour créer un paquet Debian après la compilation, exécutez `./build_deb.sh`. 
 
 </details>
 
-### Animation Codex sous Linux
+### Activer l’animation Codex
 
-Dans **Réglages → Interactions et effets**, cochez **Animation Codex**. Le bouton **Aperçu** joue la séquence de frappe, la pause de réflexion et l’étirement final.
+Dans **Réglages → Interactions et effets**, cliquez sur **Aperçu** pour essayer l’animation sans installer de hook. Cochez **Animation Codex** pour activer le suivi en direct.
 
-Pour suivre l’activité de Codex sur la même machine, générez sa configuration de hooks avec la commande qui correspond à votre installation.
+Pour suivre l’activité de Codex sur la même machine, utilisez Python 3 pour générer la configuration des hooks.
+
+**Windows natif.** La version publiée `v1.4.6-fr.1` ne comprend pas encore cette fonction sous Windows. Depuis les sources, compilez l’application puis lancez `py -3 .\linux\codex-hook.py --config` dans PowerShell à la racine du dépôt. Si vous utilisez une archive `KuroCat-Windows-x64.zip` contenant le script, décompressez-la dans un dossier permanent et lancez la commande suivante depuis ce dossier.
+
+```powershell
+py -3 .\codex-hook.py --config
+```
+
+**Linux.** Choisissez la commande qui correspond à votre installation.
 
 ```bash
 # Sources, à la racine du dépôt
@@ -178,7 +186,17 @@ python3 /usr/share/kurocat/codex-hook.py --config
 python3 "${XDG_DATA_HOME:-$HOME/.local/share}/kurocat/codex-hook.py" --config
 ```
 
-Ajoutez les entrées affichées à votre fichier `~/.codex/hooks.json`, ou au fichier `hooks.json` dans `CODEX_HOME` si cette variable est définie. Si le fichier contient déjà des hooks, fusionnez les entrées sous `hooks`. Validez-les ensuite dans **Réglages → Hooks** côté Codex. Le script transmet à KuroCat les événements de début, de fin et d’interruption via un socket local, avec les identifiants de session et de tâche.
+Ajoutez les entrées affichées à `~/.codex/hooks.json` sous Linux ou à `%USERPROFILE%\.codex\hooks.json` sous Windows. Si `CODEX_HOME` est défini, utilisez son fichier `hooks.json`. Fusionnez les entrées sous `hooks` avec celles déjà présentes, puis validez-les dans **Réglages → Hooks** dans l’application Codex ou via `/hooks` dans le terminal.
+
+Sous Windows, lancez Codex et KuroCat dans la même session de bureau. La configuration utilise des chemins absolus. Si vous déplacez le script, régénérez les commandes et remplacez les anciennes entrées KuroCat. Consultez la [documentation des hooks Codex](https://learn.chatgpt.com/docs/hooks).
+
+### Confidentialité du clavier
+
+KuroCat utilise les touches et les clics en mémoire pour les animations. L’application de bureau conserve localement le compteur quotidien de frappes et le nombre de caresses. Elle ne sauvegarde aucun historique de touches et n’envoie aucune frappe sur Internet. Les requêtes de mise à jour à GitHub ne contiennent aucune donnée de frappe.
+
+Les badges affichent les touches à l’écran et peuvent apparaître dans une capture vidéo. Désactivez-les avant de partager votre écran si vous souhaitez masquer ces indications.
+
+Le hook Codex transmet uniquement le type d’événement et les identifiants de session et de tâche à KuroCat, par socket local sous Linux ou par message Windows. Il ne transmet pas le texte des messages et ne lit pas le fichier de transcription.
 
 ---
 

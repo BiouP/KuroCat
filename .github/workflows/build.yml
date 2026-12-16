@@ -27,6 +27,13 @@ jobs:
         with:
           arch: x64
 
+      - name: Test Windows keyboard layouts and Codex hooks
+        shell: cmd
+        run: |
+          cl /nologo /std:c++17 /EHsc /utf-8 /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0601 /DWINVER=0x0601 tests\windows\keyboard.cpp user32.lib || exit /b 1
+          keyboard.exe || exit /b 1
+          python tests\codex\test_hook.py
+
       - name: Build standalone KuroCat.exe
         shell: cmd
         run: |
@@ -117,6 +124,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Test Codex lifecycle and local socket
+        run: |
+          g++ -std=c++17 tests/codex/turn_state.cpp -o "$RUNNER_TEMP/turn_state"
+          "$RUNNER_TEMP/turn_state"
+          python3 tests/codex/test_hook.py
+
       - name: Build KuroCat Linux binary, .deb and .tar.gz in Debian 10 (glibc 2.28)
         shell: bash
         run: |
@@ -169,7 +182,9 @@ jobs:
       - name: Rename and zip Windows binary
         run: |
           mv dist/KuroCat.exe dist/KuroCat-Windows-x64.exe
-          (cd dist && zip -q KuroCat-Windows-x64.zip KuroCat-Windows-x64.exe)
+          cp linux/codex-hook.py dist/codex-hook.py
+          cp LICENSE dist/LICENSE.txt
+          (cd dist && zip -q KuroCat-Windows-x64.zip KuroCat-Windows-x64.exe codex-hook.py LICENSE.txt)
 
       - name: Save release draft with checksums
         env:

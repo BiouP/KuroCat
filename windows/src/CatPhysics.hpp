@@ -53,6 +53,7 @@ struct CatSettings {
     bool whiteOutline = true;
     bool enableAnger = true;
     bool enableDragAnimation = true;
+    bool codexAnimation = false;
     UiLanguage language = UiLanguage::Chinese;
     bool isEditMode = false; // runtime-only interactive resize & rotate box
     bool petInteraction = true;
@@ -99,6 +100,7 @@ struct CatSettings {
         whiteOutline     = readDword(L"WhiteOutline", 1) != 0;
         enableAnger      = readDword(L"EnableAnger", 1) != 0;
         enableDragAnimation = readDword(L"EnableDragAnimation", 1) != 0;
+        codexAnimation   = readDword(L"CodexAnimation", 0) != 0;
         constexpr DWORD unset = static_cast<DWORD>(-1);
         const DWORD savedLanguage = readDword(L"Language", unset);
         if (savedLanguage <= static_cast<DWORD>(UiLanguage::French)) {
@@ -156,6 +158,7 @@ struct CatSettings {
             RegSetValueExW(hKey, name, 0, REG_DWORD, (const BYTE*)&val, sizeof(val));
         };
         writeDword(L"ShowKeyBadges", showKeyBadges ? 1 : 0);
+        writeDword(L"CodexAnimation", codexAnimation ? 1 : 0);
         writeDword(L"ShowMouseBadges", showMouseBadges ? 1 : 0);
         writeDword(L"ShowKeyLegends", showKeyLegends ? 1 : 0);
         writeDword(L"FootEasterEgg", footEasterEgg ? 1 : 0);

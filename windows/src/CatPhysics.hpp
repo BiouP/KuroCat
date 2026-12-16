@@ -1,5 +1,7 @@
 #pragma once
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <windows.h>
 #include <cmath>
 #include <string>
@@ -416,7 +418,7 @@ public:
     bool isBlissfulSquint() const { return petBodyIntensity > 0.35f && !isHappyClosedEyes(); }
 
     void triggerKeyDown(PhysicalKey key, const CatSettings& settings, bool douniTyping = false,
-                        const std::unordered_set<PhysicalKey>* activeKeys = nullptr) {
+                        const std::unordered_set<PhysicalKey>* activeKeys = nullptr, const std::wstring& badge = {}) {
         double now = nowSeconds();
         PhysicalKey vk = visualKeyOf(key);
         keyGlow[vk] = 1.0f;
@@ -502,7 +504,7 @@ public:
         sleepiness = 0.0f;
 
         if (settings.showKeyBadges) {
-            spawnFloatingKeycap(keyBadgeLabel(key), pt, now);
+            spawnFloatingKeycap(badge.empty() ? keyBadgeLabel(key) : badge, pt, now);
         }
     }
 

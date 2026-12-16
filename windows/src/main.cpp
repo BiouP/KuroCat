@@ -4,7 +4,9 @@
 #ifndef WINVER
 #define WINVER 0x0601
 #endif
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -2607,6 +2609,7 @@ void tickAndRender(AppState& app) {
     g.Clear(app.settings.obsCaptureMode == 2 ? Gdiplus::Color(255, 0, 255, 0) : Gdiplus::Color(0, 0, 0, 0));
     g.ScaleTransform((float)w / CatPhysics::CanvasWidth, (float)h / CatPhysics::CanvasHeight);
     const auto& keyboard = activeKeyboardSkin(app);
+    const auto& keyLegends = app.input.keyLegends();
     const CodexFrame codex = app.codex.frame(now);
     const bool showCodex = codex.phase != CodexPhase::Idle && !app.settings.isEditMode;
     const bool interacting = app.isDragging || !app.input.activeKeys.empty() || app.input.leftMouseDown
@@ -2614,9 +2617,9 @@ void tickAndRender(AppState& app) {
     if (showCodex && !interacting) {
         CatPhysics pose = app.physics;
         CodexAnimation::applyPose(pose, codex, curSkin);
-        CatRenderer::draw(g, pose, app.settings, curSkin, keyboard);
+        CatRenderer::draw(g, pose, app.settings, curSkin, keyboard, &keyLegends);
     } else {
-        CatRenderer::draw(g, app.physics, app.settings, curSkin, keyboard);
+        CatRenderer::draw(g, app.physics, app.settings, curSkin, keyboard, &keyLegends);
     }
     if (showCodex) drawCodexStatus(g, codex, app.settings, curSkin);
 
@@ -3317,7 +3320,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
         setAutoStartEnabled(true);
     }
 
-    app.input.onKeyDown = [&](PhysicalKey k) {
+    app.input.onKeyDown = [&](PhysicalKey k, UINT vk, HKL layout) {
         std::string today = CatSettings::todayDateString();
         if (today != app.statsDay) {
             app.statsDay = today;
@@ -3326,7 +3329,9 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
         } else if (app.input.totalKeystrokesToday % 10 == 0) {
             CatSettings::saveStatsToRegistry(app.statsDay, app.input.totalKeystrokesToday, app.physics.totalPetSessions);
         }
-        app.physics.triggerKeyDown(k, app.settings, activeSkin(app).typingStyle == SkinTypingStyle::Douni, &app.input.activeKeys);
+        const auto badge = app.settings.showKeyBadges ? layoutKeyBadgeLabel(vk, layout) : std::wstring{};
+        app.physics.triggerKeyDown(k, app.settings, activeSkin(app).typingStyle == SkinTypingStyle::Douni,
+                                   &app.input.activeKeys, badge);
     };
     app.input.onMouseClick = [&](int btn, bool down) {
         app.physics.triggerMouseClick(btn, down, app.settings, activeSkin(app).renderStyle == SkinRenderStyle::Douni);

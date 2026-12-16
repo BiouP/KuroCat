@@ -1,5 +1,7 @@
 #pragma once
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <windows.h>
 #include <objidl.h>
 #include <gdiplus.h>
@@ -202,7 +204,8 @@ public:
         draw(g, physics, settings, skin, KeyboardSkinSpec::builtInTheme((int)settings.keyboardTheme));
     }
 
-    static void draw(Gdiplus::Graphics& g, const CatPhysics& physics, const CatSettings& settings, const SkinSpec& skin, const KeyboardSkinSpec& kbSkin) {
+    static void draw(Gdiplus::Graphics& g, const CatPhysics& physics, const CatSettings& settings, const SkinSpec& skin,
+                     const KeyboardSkinSpec& kbSkin, const InputEngine::KeyLegends* keyLegends = nullptr) {
         using namespace Gdiplus;
         whiteOutlineEnabled() = settings.whiteOutline;
         g.SetSmoothingMode(SmoothingModeAntiAlias);
@@ -259,7 +262,7 @@ public:
                     } else {
                         drawMouse(lg, physics, kbSkin);
                     }
-                    drawKeyboard(lg, physics, kbSkin, settings.eyeTheme, settings.showKeyLegends, settings.keyboardMarquee);
+                    drawKeyboard(lg, physics, kbSkin, settings.eyeTheme, settings.showKeyLegends, settings.keyboardMarquee, keyLegends);
                 });
             }
             drawNativeScruffDragCat(g, physics, skin, settings.eyeTheme, scruff);
@@ -294,7 +297,7 @@ public:
         }
 
         // 2. Mini 65% Mechanical Keyboard (facing cat) + Backlit Glow
-        drawKeyboard(g, physics, kbSkin, settings.eyeTheme, settings.showKeyLegends, settings.keyboardMarquee);
+        drawKeyboard(g, physics, kbSkin, settings.eyeTheme, settings.showKeyLegends, settings.keyboardMarquee, keyLegends);
 
         GraphicsState fallState = g.Save();
         if (dizzy > 0.01f) {
@@ -1006,7 +1009,11 @@ private:
 
     // MARK: - Mini 65% Mechanical Keyboard (180° facing the cat)
 
-    static std::wstring keycapLegend(PhysicalKey k) {
+    static std::wstring keycapLegend(PhysicalKey k, const InputEngine::KeyLegends* keyLegends) {
+        if (keyLegends && k != PhysicalKey::None) {
+            const auto& legend = (*keyLegends)[static_cast<size_t>(k)];
+            if (!legend.empty()) return legend;
+        }
         switch (k) {
             case PhysicalKey::Escape: return L"ESC";
             case PhysicalKey::Tab: return L"\u21E5";
@@ -1026,7 +1033,8 @@ private:
         }
     }
 
-    static void drawKeyboard(Gdiplus::Graphics& g, const CatPhysics& physics, const KeyboardSkinSpec& kbSkin, EyeColorTheme eyeTheme, bool showLegends, bool marquee) {
+    static void drawKeyboard(Gdiplus::Graphics& g, const CatPhysics& physics, const KeyboardSkinSpec& kbSkin, EyeColorTheme eyeTheme,
+                             bool showLegends, bool marquee, const InputEngine::KeyLegends* keyLegends) {
         using namespace Gdiplus;
         Pt tl = KeyboardLayout::screenQuadPoint(-0.012f, -0.04f);
         Pt tr = KeyboardLayout::screenQuadPoint(1.012f, -0.04f);
@@ -1180,7 +1188,7 @@ private:
 
             if (showLegends) {
                 bool isSpace = (cap.key == PhysicalKey::Space);
-                std::wstring legend = isSpace ? std::wstring(L"space") : keycapLegend(cap.key);
+                std::wstring legend = isSpace ? std::wstring(L"space") : keycapLegend(cap.key, keyLegends);
                 if (!legend.empty()) {
                     float cx = (kTL.x + kTR.x + kBR.x + kBL.x) * 0.25f;
                     float cy = (kTL.y + kTR.y + kBR.y + kBL.y) * 0.25f;

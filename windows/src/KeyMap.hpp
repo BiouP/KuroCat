@@ -1,5 +1,7 @@
 #pragma once
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <windows.h>
 #include <string>
 #include <vector>
@@ -19,7 +21,7 @@ enum class PhysicalKey {
     LeftShift, Z, X, C, V, B, N, M, Comma, Period, Slash, RightShift, ArrowUp,
     LeftControl, LeftOption, LeftCommand, Space, RightCommand, RightOption, Fn, ArrowLeft, ArrowDown, ArrowRight,
     Grave, RightControl, ForwardDelete,
-    F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12,
+    F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, IsoBackslash,
     None
 };
 
@@ -43,6 +45,7 @@ inline std::wstring keyBadgeLabel(PhysicalKey k) {
         case PhysicalKey::O: return L"O"; case PhysicalKey::P: return L"P";
         case PhysicalKey::LeftBracket: return L"["; case PhysicalKey::RightBracket: return L"]";
         case PhysicalKey::Backslash: return L"\\";
+        case PhysicalKey::IsoBackslash: return L"<";
         case PhysicalKey::CapsLock: return L"CAP";
         case PhysicalKey::A: return L"A"; case PhysicalKey::S: return L"S";
         case PhysicalKey::D: return L"D"; case PhysicalKey::F: return L"F";
@@ -81,6 +84,18 @@ inline std::wstring keyBadgeLabel(PhysicalKey k) {
     }
 }
 
+inline std::wstring layoutKeyBadgeLabel(UINT vk, HKL layout) {
+    if (vk >= 'A' && vk <= 'Z') {
+        return std::wstring(1, static_cast<wchar_t>(vk));
+    }
+    if ((vk >= '0' && vk <= '9') || (vk >= VK_OEM_1 && vk <= VK_OEM_102)) {
+        // Read the unshifted keycap symbol without changing the keyboard's dead-key state.
+        const WORD symbol = LOWORD(MapVirtualKeyExW(vk, MAPVK_VK_TO_CHAR, layout));
+        if (symbol >= L' ' && symbol != 0x7F) return std::wstring(1, static_cast<wchar_t>(symbol));
+    }
+    return {};
+}
+
 inline PhysicalKey visualKeyOf(PhysicalKey k) {
     switch (k) {
         case PhysicalKey::Grave: return PhysicalKey::Escape;
@@ -98,6 +113,7 @@ inline PhysicalKey visualKeyOf(PhysicalKey k) {
         case PhysicalKey::F10: return PhysicalKey::K0;
         case PhysicalKey::F11: return PhysicalKey::Minus;
         case PhysicalKey::F12: return PhysicalKey::Equal;
+        case PhysicalKey::IsoBackslash: return PhysicalKey::LeftShift;
         default: return k;
     }
 }
@@ -211,6 +227,7 @@ inline PhysicalKey mapRawInputKey(USHORT makeCode, USHORT flags, USHORT vkey) {
             case 0x42: return PhysicalKey::F8;
             case 0x43: return PhysicalKey::F9;
             case 0x44: return PhysicalKey::F10;
+            case 0x56: return PhysicalKey::IsoBackslash;
             case 0x57: return PhysicalKey::F11;
             case 0x58: return PhysicalKey::F12;
             // Numpad digits

@@ -4,7 +4,9 @@
 #ifndef WINVER
 #define WINVER 0x0601
 #endif
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -31,6 +33,7 @@ using std::max;
 #include "CatPhysics.hpp"
 #include "CatRenderer.hpp"
 #include "SkinLibrary.hpp"
+#include "../../shared/CodexPose.hpp"
 
 #ifndef WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY
 #define WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY 4
@@ -52,7 +55,7 @@ using std::max;
 
 namespace {
 
-constexpr const wchar_t* APP_VERSION = L"1.4.6-fr.1";
+constexpr const wchar_t* APP_VERSION = L"1.4.6-fr.2";
 constexpr const wchar_t* VERSION_PROP = L"KuroCatVersion"; // set on the tray owner window so newer builds can take over older ones
 constexpr const wchar_t* TRAY_OWNER_CLASS = L"KuroCatTrayOwnerClass";
 constexpr const wchar_t* OVERLAY_CLASS = L"KuroCatOverlayWindowClass";
@@ -65,6 +68,7 @@ constexpr UINT WM_WAKE_EXISTING = WM_APP + 2;
 constexpr UINT WM_UPDATE_CHECK_DONE = WM_APP + 3;
 constexpr UINT WM_UPDATE_DOWNLOAD_DONE = WM_APP + 4;
 constexpr UINT WM_REQUEST_QUIT = WM_APP + 5; // posted by a newer / elevated instance that is taking over
+constexpr ULONG_PTR CODEX_COPYDATA_ID = 0x4B434F44;
 constexpr UINT_PTR TIMER_RENDER = 1;
 constexpr int HOTKEY_CLICKTHROUGH_ID = 101;
 UINT g_msgTaskbarCreated = 0;
@@ -148,6 +152,7 @@ struct AppState {
     CatSettings settings;
     InputEngine input;
     CatPhysics physics;
+    CodexTurnState codex;
     SkinLibrary skins;
     KeyboardSkinLibrary kbLibrary;
     HWND dressingRoom = nullptr;    // 「换装间」 import window (nullptr when closed)
@@ -1500,7 +1505,9 @@ enum CtrlId : int {
     ID_LANG_COMBO,
     ID_BTN_SKINS_DIR,
     ID_BTN_KB_DIR,
-    ID_BTN_EDIT_MODE
+    ID_BTN_EDIT_MODE,
+    ID_CHK_CODEX_ANIM,
+    ID_BTN_CODEX_PREVIEW
 };
 
 bool isWindowsDarkMode() {
@@ -1618,6 +1625,7 @@ void rebuildCombosAndSync(AppState& app) {
     setChk(ID_CHK_FLIP, app.settings.flipHorizontal);
     setChk(ID_CHK_OUTLINE, app.settings.whiteOutline);
     setChk(ID_CHK_DRAG_ANIM, app.settings.enableDragAnimation);
+    setChk(ID_CHK_CODEX_ANIM, app.settings.codexAnimation);
     setChk(ID_CHK_ANGER, app.settings.enableAnger);
     setChk(ID_CHK_PET, app.settings.petInteraction);
     setChk(ID_CHK_BADGES, app.settings.showKeyBadges);
@@ -1841,6 +1849,14 @@ LRESULT CALLBACK settingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                         app->settings.enableDragAnimation = isChk(id);
                         app->settings.saveToRegistry();
                         break;
+                    case ID_CHK_CODEX_ANIM:
+                        app->settings.codexAnimation = isChk(id);
+                        if (!app->settings.codexAnimation) app->codex = {};
+                        app->settings.saveToRegistry();
+                        break;
+                    case ID_BTN_CODEX_PREVIEW:
+                        app->codex.preview(nowSeconds());
+                        break;
                     case ID_CHK_ANGER:
                         app->settings.enableAnger = isChk(id);
                         app->settings.saveToRegistry();
@@ -2026,7 +2042,7 @@ void showSettingsWindow(AppState& app) {
     addCtrl(L"BUTTON", tr(L"\u91CD\u7F6E\u4F4D\u7F6E\u4E0E\u671D\u5411", L"Reset Pose", L"Réinitialiser"), BS_PUSHBUTTON | WS_TABSTOP, 384, 200, 128, 24, ID_BTN_RESET_POS);
 
     // Section 2: Interaction & Effects
-    addCtrl(L"BUTTON", tr(L"\u4E92\u52A8\u4E0E\u7279\u6548", L"Interaction & Effects", L"Interactions et effets"), BS_GROUPBOX, 14, 252, 512, 208, 0, true);
+    addCtrl(L"BUTTON", tr(L"\u4E92\u52A8\u4E0E\u7279\u6548", L"Interaction & Effects", L"Interactions et effets"), BS_GROUPBOX, 14, 252, 512, 224, 0, true);
     addCtrl(L"BUTTON", tr(L"\u62CE\u8D77\u62D6\u62FD\u52A8\u753B", L"Scruff-Drag Lift Animation", L"Soulever le chat en le déplaçant"), BS_AUTOCHECKBOX | WS_TABSTOP, 28, 278, 236, 22, ID_CHK_DRAG_ANIM);
     addCtrl(L"BUTTON", tr(L"\u9AD8\u901F\u6253\u5B57\u751F\u6C14\u8868\u60C5", L"Angry Expression on Fast Typing", L"Air fâché en cas de frappe rapide"), BS_AUTOCHECKBOX | WS_TABSTOP, 276, 278, 236, 22, ID_CHK_ANGER);
     addCtrl(L"BUTTON", tr(L"\u6478\u732B\u4E92\u52A8\u4E0E\u5495\u565C\u7279\u6548", L"Petting & Purr Sparkles", L"Caresses et ronronnements"), BS_AUTOCHECKBOX | WS_TABSTOP, 28, 306, 236, 22, ID_CHK_PET);
@@ -2049,31 +2065,34 @@ void showSettingsWindow(AppState& app) {
     SendMessageW(tabCb, CB_ADDSTRING, 0, (LPARAM)tr(L"\u59CB\u7EC8\u663E\u793A\u6570\u4F4D\u677F\u4E0E\u89E6\u63A7\u7B14", L"Always Show Tablet & Stylus", L"Toujours afficher la tablette et le stylet"));
     SendMessageW(tabCb, CB_ADDSTRING, 0, (LPARAM)tr(L"\u59CB\u7EC8\u663E\u793A\u9F20\u6807", L"Always Show Mouse", L"Toujours afficher la souris"));
 
+    addCtrl(L"BUTTON", tr(L"Codex 工作动画", L"Codex Animation", L"Animation Codex"), BS_AUTOCHECKBOX | WS_TABSTOP, 28, 448, 236, 22, ID_CHK_CODEX_ANIM);
+    addCtrl(L"BUTTON", tr(L"预览", L"Preview", L"Aperçu"), BS_PUSHBUTTON | WS_TABSTOP, 276, 448, 106, 22, ID_BTN_CODEX_PREVIEW);
+
     // Section 3: Window & System
-    addCtrl(L"BUTTON", tr(L"\u7A97\u53E3\u4E0E\u7CFB\u7EDF", L"Window & System", L"Fenêtre et système"), BS_GROUPBOX, 14, 470, 512, 194, 0, true);
-    addCtrl(L"BUTTON", tr(L"\u7A97\u53E3\u7F6E\u9876\u663E\u793A", L"Always On Top", L"Toujours au premier plan"), BS_AUTOCHECKBOX | WS_TABSTOP, 28, 496, 236, 22, ID_CHK_TOPMOST);
-    addCtrl(L"BUTTON", tr(L"\u5168\u5C4F\u5E94\u7528\u65F6\u81EA\u52A8\u9690\u85CF", L"Auto-Hide in Fullscreen", L"Masquer en plein écran"), BS_AUTOCHECKBOX | WS_TABSTOP, 276, 496, 236, 22, ID_CHK_AUTOHIDE_FS);
-    addCtrl(L"BUTTON", tr(L"\u5B8C\u5168\u9F20\u6807\u7A7F\u900F (Alt \u4E34\u65F6\u89E3\u9501)", L"Full Click-Through (Hold Alt)", L"Laisser passer les clics (Alt)"), BS_AUTOCHECKBOX | WS_TABSTOP, 28, 524, 236, 22, ID_CHK_CLICKTHROUGH);
-    addCtrl(L"BUTTON", tr(L"\u5F00\u673A\u81EA\u52A8\u542F\u52A8", L"Launch at Startup", L"Lancer au démarrage"), BS_AUTOCHECKBOX | WS_TABSTOP, 276, 524, 236, 22, ID_CHK_AUTOSTART);
-    addCtrl(L"BUTTON", tr(L"\u59CB\u7EC8\u4EE5\u7BA1\u7406\u5458\u8EAB\u4EFD\u8FD0\u884C", L"Always Run as Administrator", L"Toujours lancer en administrateur"), BS_AUTOCHECKBOX | WS_TABSTOP, 28, 552, 236, 22, ID_CHK_RUN_ADMIN);
+    addCtrl(L"BUTTON", tr(L"\u7A97\u53E3\u4E0E\u7CFB\u7EDF", L"Window & System", L"Fenêtre et système"), BS_GROUPBOX, 14, 484, 512, 180, 0, true);
+    addCtrl(L"BUTTON", tr(L"\u7A97\u53E3\u7F6E\u9876\u663E\u793A", L"Always On Top", L"Toujours au premier plan"), BS_AUTOCHECKBOX | WS_TABSTOP, 28, 510, 236, 22, ID_CHK_TOPMOST);
+    addCtrl(L"BUTTON", tr(L"\u5168\u5C4F\u5E94\u7528\u65F6\u81EA\u52A8\u9690\u85CF", L"Auto-Hide in Fullscreen", L"Masquer en plein écran"), BS_AUTOCHECKBOX | WS_TABSTOP, 276, 510, 236, 22, ID_CHK_AUTOHIDE_FS);
+    addCtrl(L"BUTTON", tr(L"\u5B8C\u5168\u9F20\u6807\u7A7F\u900F (Alt \u4E34\u65F6\u89E3\u9501)", L"Full Click-Through (Hold Alt)", L"Laisser passer les clics (Alt)"), BS_AUTOCHECKBOX | WS_TABSTOP, 28, 538, 236, 22, ID_CHK_CLICKTHROUGH);
+    addCtrl(L"BUTTON", tr(L"\u5F00\u673A\u81EA\u52A8\u542F\u52A8", L"Launch at Startup", L"Lancer au démarrage"), BS_AUTOCHECKBOX | WS_TABSTOP, 276, 538, 236, 22, ID_CHK_AUTOSTART);
+    addCtrl(L"BUTTON", tr(L"\u59CB\u7EC8\u4EE5\u7BA1\u7406\u5458\u8EAB\u4EFD\u8FD0\u884C", L"Always Run as Administrator", L"Toujours lancer en administrateur"), BS_AUTOCHECKBOX | WS_TABSTOP, 28, 566, 236, 22, ID_CHK_RUN_ADMIN);
     addCtrl(L"BUTTON", app.isElevated ? tr(L"\u2713 \u5DF2\u7BA1\u7406\u5458\u8FD0\u884C", L"\u2713 Running as Admin", L"✓ Mode administrateur actif")
                                       : tr(L"\u7BA1\u7406\u5458\u8EAB\u4EFD\u91CD\u542F", L"Restart as Admin", L"Relancer en administrateur"),
-            BS_PUSHBUTTON | WS_TABSTOP, 276, 550, 148, 24, ID_BTN_RELAUNCH_ADMIN);
+            BS_PUSHBUTTON | WS_TABSTOP, 276, 564, 148, 24, ID_BTN_RELAUNCH_ADMIN);
 
-    addCtrl(L"STATIC", tr(L"OBS \u76F4\u64AD", L"OBS Capture", L"Capture OBS"), SS_LEFT, 28, 586, 78, 20, 0);
-    HWND obsCb = addCtrl(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, 110, 582, 210, 120, ID_OBS_COMBO);
+    addCtrl(L"STATIC", tr(L"OBS \u76F4\u64AD", L"OBS Capture", L"Capture OBS"), SS_LEFT, 28, 600, 78, 20, 0);
+    HWND obsCb = addCtrl(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, 110, 596, 210, 120, ID_OBS_COMBO);
     SendMessageW(obsCb, CB_ADDSTRING, 0, (LPARAM)tr(L"\u5173\u95ED\uFF08\u6B63\u5E38\u60AC\u6D6E\uFF09", L"Off (Normal Overlay)", L"Désactivée (affichage normal)"));
     SendMessageW(obsCb, CB_ADDSTRING, 0, (LPARAM)tr(L"OBS \u900F\u660E\u7A97\u53E3\uFF08\u9700 WGC \u91C7\u96C6\uFF09", L"OBS Transparent (Needs WGC)", L"Transparence OBS (WGC requis)"));
     SendMessageW(obsCb, CB_ADDSTRING, 0, (LPARAM)tr(L"OBS \u7EFF\u5E55\uFF08\u901A\u7528\u517C\u5BB9\uFF0C\u63A8\u8350\u76F4\u64AD\u59EC\uFF09", L"OBS Green Screen (Universal)", L"Fond vert OBS (universel)"));
-    addCtrl(L"BUTTON", tr(L"\u540E\u53F0\u6355\u83B7\uFF08\u9690\u85CF\u684C\u9762\uFF09", L"Hide on Desktop", L"Masquer sur le bureau"), BS_AUTOCHECKBOX | WS_TABSTOP, 332, 584, 180, 22, ID_CHK_OBS_HIDE);
+    addCtrl(L"BUTTON", tr(L"\u540E\u53F0\u6355\u83B7\uFF08\u9690\u85CF\u684C\u9762\uFF09", L"Hide on Desktop", L"Masquer sur le bureau"), BS_AUTOCHECKBOX | WS_TABSTOP, 332, 598, 180, 22, ID_CHK_OBS_HIDE);
 
-    addCtrl(L"STATIC", tr(L"\u754C\u9762\u8BED\u8A00", L"Language", L"Langue"), SS_LEFT, 28, 620, 78, 20, 0);
-    HWND langCb = addCtrl(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, 110, 616, 150, 90, ID_LANG_COMBO);
+    addCtrl(L"STATIC", tr(L"\u754C\u9762\u8BED\u8A00", L"Language", L"Langue"), SS_LEFT, 28, 634, 78, 20, 0);
+    HWND langCb = addCtrl(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, 110, 630, 150, 90, ID_LANG_COMBO);
     SendMessageW(langCb, CB_ADDSTRING, 0, (LPARAM)L"\u7B80\u4F53\u4E2D\u6587");
     SendMessageW(langCb, CB_ADDSTRING, 0, (LPARAM)L"English");
     SendMessageW(langCb, CB_ADDSTRING, 0, (LPARAM)L"Français");
-    addCtrl(L"BUTTON", tr(L"\u76AE\u80A4\u76EE\u5F55", L"Skins Dir", L"Pelages"), BS_PUSHBUTTON | WS_TABSTOP, 290, 616, 106, 24, ID_BTN_SKINS_DIR);
-    addCtrl(L"BUTTON", tr(L"\u952E\u76D8\u76EE\u5F55", L"Keyboards Dir", L"Claviers"), BS_PUSHBUTTON | WS_TABSTOP, 406, 616, 106, 24, ID_BTN_KB_DIR);
+    addCtrl(L"BUTTON", tr(L"\u76AE\u80A4\u76EE\u5F55", L"Skins Dir", L"Pelages"), BS_PUSHBUTTON | WS_TABSTOP, 290, 630, 106, 24, ID_BTN_SKINS_DIR);
+    addCtrl(L"BUTTON", tr(L"\u952E\u76D8\u76EE\u5F55", L"Keyboards Dir", L"Claviers"), BS_PUSHBUTTON | WS_TABSTOP, 406, 630, 106, 24, ID_BTN_KB_DIR);
 
     settings_ui::rebuildCombosAndSync(app);
     ShowWindow(win, SW_SHOWNORMAL);
@@ -2436,6 +2455,54 @@ bool physicsLooksSane(const CatPhysics& p) {
     return true;
 }
 
+void drawCodexStatus(Gdiplus::Graphics& g, CodexFrame frame, const CatSettings& settings, const SkinSpec& skin) {
+    using namespace Gdiplus;
+    const bool working = frame.phase == CodexPhase::Working;
+    const double time = frame.elapsed;
+    const float opacity = static_cast<float>(CodexAnimation::statusOpacity(frame));
+    if (opacity <= 0.01f) return;
+
+    const float width = working ? 60.0f : 32.0f;
+    const float x = skin.renderStyle == SkinRenderStyle::Douni ? 101.0f : 271.0f;
+    const float scale = 0.86f + 0.14f * opacity;
+    const BYTE alpha = static_cast<BYTE>(255 * opacity);
+    const auto saved = g.Save();
+    g.TranslateTransform(settings.flipHorizontal ? CatPhysics::CanvasWidth - x : x,
+                         static_cast<float>(82 + 1.4 * std::sin(time * 3.4)));
+    g.ScaleTransform(scale, scale);
+    g.SetSmoothingMode(SmoothingModeAntiAlias);
+
+    const PointF tail[] = {{-width * 0.33f, 8}, {-width * 0.37f - 3, 16}, {-width * 0.10f, 8}};
+    SolidBrush accent(working ? Color(alpha, 128, 107, 191) : Color(alpha, 143, 184, 69));
+    g.FillPolygon(&accent, tail, 3);
+    GraphicsPath bubble;
+    dressing::roundRect(bubble, RectF(-width / 2, -13, width, 26), 9);
+    SolidBrush fill(working ? Color(alpha, 28, 26, 51) : Color(alpha, 28, 46, 28));
+    Pen border(working ? Color(alpha, 148, 130, 214) : Color(alpha, 161, 201, 77), 1.3f);
+    g.FillPath(&fill, &bubble);
+    g.DrawPath(&border, &bubble);
+
+    Pen symbol(working ? Color(alpha, 201, 184, 255) : Color(alpha, 201, 242, 110), working ? 1.6f : 2.5f);
+    symbol.SetStartCap(LineCapRound);
+    symbol.SetEndCap(LineCapRound);
+    symbol.SetLineJoin(LineJoinRound);
+    if (working) {
+        const PointF prompt[] = {{-20, -3.5f}, {-16, 0}, {-20, 3.5f}};
+        g.DrawLines(&symbol, prompt, 3);
+        g.DrawLine(&symbol, -13, 4, -8, 4);
+        for (int i = 0; i < 3; ++i) {
+            const float glow = static_cast<float>((1 + std::sin(time * 7.8 - i * 1.45)) / 2);
+            const float radius = 1.4f + glow * 0.8f;
+            SolidBrush dot(Color(static_cast<BYTE>(alpha * (0.34f + 0.66f * glow)), 214, 196, 255));
+            g.FillEllipse(&dot, 3.0f + i * 8 - radius, -2 * glow - radius, 2 * radius, 2 * radius);
+        }
+    } else {
+        const PointF check[] = {{-6, 0}, {-2, 4}, {6.5f, -4.5f}};
+        g.DrawLines(&symbol, check, 3);
+    }
+    g.Restore(saved);
+}
+
 void tickAndRender(AppState& app) {
     if (!app.isVisible || app.hiddenByFullscreen || !app.hwnd) return;
 
@@ -2541,7 +2608,20 @@ void tickAndRender(AppState& app) {
     Gdiplus::Graphics g(&bmp);
     g.Clear(app.settings.obsCaptureMode == 2 ? Gdiplus::Color(255, 0, 255, 0) : Gdiplus::Color(0, 0, 0, 0));
     g.ScaleTransform((float)w / CatPhysics::CanvasWidth, (float)h / CatPhysics::CanvasHeight);
-    CatRenderer::draw(g, app.physics, app.settings, activeSkin(app), activeKeyboardSkin(app));
+    const auto& keyboard = activeKeyboardSkin(app);
+    const auto& keyLegends = app.input.keyLegends();
+    const CodexFrame codex = app.codex.frame(now);
+    const bool showCodex = codex.phase != CodexPhase::Idle && !app.settings.isEditMode;
+    const bool interacting = app.isDragging || !app.input.activeKeys.empty() || app.input.leftMouseDown
+        || app.input.rightMouseDown || app.physics.petHeadIntensity > 0.15f || app.physics.petBodyIntensity > 0.15f;
+    if (showCodex && !interacting) {
+        CatPhysics pose = app.physics;
+        CodexAnimation::applyPose(pose, codex, curSkin);
+        CatRenderer::draw(g, pose, app.settings, curSkin, keyboard, &keyLegends);
+    } else {
+        CatRenderer::draw(g, app.physics, app.settings, curSkin, keyboard, &keyLegends);
+    }
+    if (showCodex) drawCodexStatus(g, codex, app.settings, curSkin);
 
     // Green-screen mode (#00FF00) disables WS_EX_LAYERED so BitBlt / PrintWindow / Bilibili Live / OBS
     // all capture the solid window directly without black-screen issues; transparent modes use UpdateLayeredWindow.
@@ -2587,6 +2667,15 @@ void renderIfDue(AppState& app) {
 LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     AppState* app = g_app;
     switch (msg) {
+        case WM_COPYDATA: {
+            const auto* message = reinterpret_cast<const COPYDATASTRUCT*>(lParam);
+            if (!app || hwnd != app->hwnd || !message || message->dwData != CODEX_COPYDATA_ID) break;
+            if (!app->settings.codexAnimation || !message->lpData || message->cbData == 0 ||
+                message->cbData >= CodexTurnState::MessageCapacity) return FALSE;
+            const std::string_view payload(static_cast<const char*>(message->lpData), message->cbData);
+            return app->codex.receive(payload, nowSeconds()) ? TRUE : FALSE;
+        }
+
         case WM_INPUT:
             if (app) app->input.handleRawInput(lParam);
             return 0;
@@ -3231,7 +3320,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
         setAutoStartEnabled(true);
     }
 
-    app.input.onKeyDown = [&](PhysicalKey k) {
+    app.input.onKeyDown = [&](PhysicalKey k, UINT vk, HKL layout) {
         std::string today = CatSettings::todayDateString();
         if (today != app.statsDay) {
             app.statsDay = today;
@@ -3240,7 +3329,9 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
         } else if (app.input.totalKeystrokesToday % 10 == 0) {
             CatSettings::saveStatsToRegistry(app.statsDay, app.input.totalKeystrokesToday, app.physics.totalPetSessions);
         }
-        app.physics.triggerKeyDown(k, app.settings, activeSkin(app).typingStyle == SkinTypingStyle::Douni, &app.input.activeKeys);
+        const auto badge = app.settings.showKeyBadges ? layoutKeyBadgeLabel(vk, layout) : std::wstring{};
+        app.physics.triggerKeyDown(k, app.settings, activeSkin(app).typingStyle == SkinTypingStyle::Douni,
+                                   &app.input.activeKeys, badge);
     };
     app.input.onMouseClick = [&](int btn, bool down) {
         app.physics.triggerMouseClick(btn, down, app.settings, activeSkin(app).renderStyle == SkinRenderStyle::Douni);

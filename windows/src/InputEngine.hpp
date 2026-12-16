@@ -1,5 +1,7 @@
 #pragma once
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <windows.h>
 #include <unordered_set>
 #include <unordered_map>
@@ -7,6 +9,7 @@
 #include <deque>
 #include <functional>
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <string>
 #include <cwctype>
@@ -23,6 +26,8 @@ inline double nowSeconds() {
 /// Captures true N-key rollover make/break scancodes across typing (any IME) and games!
 class InputEngine {
 public:
+    using KeyLegends = std::array<std::wstring, static_cast<size_t>(PhysicalKey::None)>;
+
     std::unordered_set<PhysicalKey> activeKeys;
     std::vector<PhysicalKey> pressedOrder;
 
@@ -42,7 +47,7 @@ public:
     bool isRawInputRegistered = false;
     HHOOK kbHook_ = nullptr;
 
-    std::function<void(PhysicalKey)> onKeyDown;
+    std::function<void(PhysicalKey, UINT, HKL)> onKeyDown;
     std::function<void(PhysicalKey)> onKeyUp;
     std::function<void(int, bool)> onMouseClick;
 
@@ -55,10 +60,7 @@ public:
             bool isUp = (wParam == WM_KEYUP || wParam == WM_SYSKEYUP);
             if (isDown || isUp) {
                 USHORT flags = (kb->flags & LLKHF_EXTENDED) ? RI_KEY_E0 : 0;
-                PhysicalKey key = mapRawInputKey((USHORT)kb->scanCode, flags, (USHORT)kb->vkCode);
-                if (key != PhysicalKey::None) {
-                    s_hookInstance->setRawKeyState(key, isDown);
-                }
+                s_hookInstance->handleKey((USHORT)kb->scanCode, flags, (USHORT)kb->vkCode, isDown);
             }
         }
         return CallNextHookEx(nullptr, nCode, wParam, lParam);
@@ -242,6 +244,7 @@ public:
     void resetAllState() {
         std::vector<PhysicalKey> held(activeKeys.begin(), activeKeys.end());
         rawKeys_.clear();
+        rawKeyDownTime_.clear();
         asyncKeys_.clear();
         for (PhysicalKey k : held) recomputeUnifiedKeys(k);
         activeKeys.clear();
@@ -282,14 +285,8 @@ public:
         const RAWINPUT* raw = reinterpret_cast<const RAWINPUT*>(data);
         if (raw->header.dwType == RIM_TYPEKEYBOARD) {
             const RAWKEYBOARD& kb = raw->data.keyboard;
-            // Ignore synthetic overrun / pause prefix
-            if (kb.MakeCode == 0 && kb.VKey == 0xFF) return;
-            PhysicalKey key = mapRawInputKey(kb.MakeCode, kb.Flags, kb.VKey);
-            if (key == PhysicalKey::None) return;
-
             bool isBreak = (kb.Flags & RI_KEY_BREAK) != 0;
-            lastRawKbTime_ = nowSeconds();
-            setRawKeyState(key, !isBreak);
+            if (handleKey(kb.MakeCode, kb.Flags, kb.VKey, !isBreak)) lastRawKbTime_ = nowSeconds();
         } else if (raw->header.dwType == RIM_TYPEMOUSE) {
             const RAWMOUSE& m = raw->data.mouse;
             double now = nowSeconds();
@@ -359,11 +356,17 @@ public:
         return (int)recentKeyTimes_.size() * 6;
     }
 
+    const KeyLegends& keyLegends() const { return keyLegends_; }
+
 private:
     std::deque<double> recentKeyTimes_;
     std::unordered_set<PhysicalKey> rawKeys_;
     std::unordered_set<PhysicalKey> asyncKeys_;
     std::unordered_map<PhysicalKey, double> rawKeyDownTime_;
+    HKL asyncLayout_ = nullptr;
+    std::array<UINT, static_cast<size_t>(PhysicalKey::None)> asyncVirtualKeys_{};
+    std::array<UINT, static_cast<size_t>(PhysicalKey::None)> heldVirtualKeys_{};
+    KeyLegends keyLegends_;
     double lastRawKbTime_ = 0.0;
     double lastRawMouseTime_ = 0.0;
     bool tabletHardwareFound_ = false;
@@ -371,7 +374,23 @@ private:
     double lastRegularMouseEventTime_ = 0.0;
     double lastTabletScanTime_ = 0.0;
 
-    void setRawKeyState(PhysicalKey key, bool isDown) {
+    static HKL foregroundLayout() {
+        return GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), nullptr));
+    }
+
+    static PhysicalKey mapVirtualKeyToPhysical(UINT vk, HKL layout) {
+        const UINT scan = MapVirtualKeyExW(vk, MAPVK_VK_TO_VSC_EX, layout);
+        if (scan == 0) return PhysicalKey::None;
+        const USHORT flags = (scan >> 8) == 0xE0 ? RI_KEY_E0 : 0;
+        return mapRawInputKey(LOBYTE(scan), flags, static_cast<USHORT>(vk));
+    }
+
+    bool handleKey(USHORT scan, USHORT flags, USHORT vk, bool isDown) {
+        // Raw Input and the low-level hook can report the same physical key.
+        if (vk >= 0xFF || (flags & RI_KEY_E1)) return false;
+        const HKL layout = foregroundLayout();
+        const auto key = scan ? mapRawInputKey(scan, flags, vk) : mapVirtualKeyToPhysical(vk, layout);
+        if (key == PhysicalKey::None) return false;
         if (isDown) {
             rawKeys_.insert(key);
             rawKeyDownTime_[key] = nowSeconds();
@@ -380,61 +399,64 @@ private:
             asyncKeys_.erase(key);
             rawKeyDownTime_.erase(key);
         }
-        recomputeUnifiedKeys(key);
+        recomputeUnifiedKeys(key, vk, layout);
+        return true;
     }
 
     void pollAsyncFallback(double now) {
-        struct VkEntry { int vk; PhysicalKey key; };
-        static constexpr VkEntry kTable[] = {
-            {'A', PhysicalKey::A}, {'B', PhysicalKey::B}, {'C', PhysicalKey::C}, {'D', PhysicalKey::D},
-            {'E', PhysicalKey::E}, {'F', PhysicalKey::F}, {'G', PhysicalKey::G}, {'H', PhysicalKey::H},
-            {'I', PhysicalKey::I}, {'J', PhysicalKey::J}, {'K', PhysicalKey::K}, {'L', PhysicalKey::L},
-            {'M', PhysicalKey::M}, {'N', PhysicalKey::N}, {'O', PhysicalKey::O}, {'P', PhysicalKey::P},
-            {'Q', PhysicalKey::Q}, {'R', PhysicalKey::R}, {'S', PhysicalKey::S}, {'T', PhysicalKey::T},
-            {'U', PhysicalKey::U}, {'V', PhysicalKey::V}, {'W', PhysicalKey::W}, {'X', PhysicalKey::X},
-            {'Y', PhysicalKey::Y}, {'Z', PhysicalKey::Z},
-            {'0', PhysicalKey::K0}, {'1', PhysicalKey::K1}, {'2', PhysicalKey::K2}, {'3', PhysicalKey::K3},
-            {'4', PhysicalKey::K4}, {'5', PhysicalKey::K5}, {'6', PhysicalKey::K6}, {'7', PhysicalKey::K7},
-            {'8', PhysicalKey::K8}, {'9', PhysicalKey::K9},
-            {VK_SPACE, PhysicalKey::Space}, {VK_RETURN, PhysicalKey::Enter}, {VK_BACK, PhysicalKey::Backspace},
-            {VK_TAB, PhysicalKey::Tab}, {VK_ESCAPE, PhysicalKey::Escape}, {VK_CAPITAL, PhysicalKey::CapsLock},
-            {VK_LSHIFT, PhysicalKey::LeftShift}, {VK_RSHIFT, PhysicalKey::RightShift},
-            {VK_LCONTROL, PhysicalKey::LeftControl}, {VK_RCONTROL, PhysicalKey::RightControl},
-            {VK_LMENU, PhysicalKey::LeftOption}, {VK_RMENU, PhysicalKey::RightOption},
-            {VK_LWIN, PhysicalKey::LeftCommand}, {VK_RWIN, PhysicalKey::RightCommand},
-            {VK_UP, PhysicalKey::ArrowUp}, {VK_DOWN, PhysicalKey::ArrowDown},
-            {VK_LEFT, PhysicalKey::ArrowLeft}, {VK_RIGHT, PhysicalKey::ArrowRight},
-            {VK_F1, PhysicalKey::F1}, {VK_F2, PhysicalKey::F2}, {VK_F3, PhysicalKey::F3}, {VK_F4, PhysicalKey::F4},
-            {VK_F5, PhysicalKey::F5}, {VK_F6, PhysicalKey::F6}, {VK_F7, PhysicalKey::F7}, {VK_F8, PhysicalKey::F8},
-            {VK_F9, PhysicalKey::F9}, {VK_F10, PhysicalKey::F10}, {VK_F11, PhysicalKey::F11}, {VK_F12, PhysicalKey::F12},
-            {VK_OEM_MINUS, PhysicalKey::Minus}, {VK_OEM_PLUS, PhysicalKey::Equal},
-            {VK_OEM_4, PhysicalKey::LeftBracket}, {VK_OEM_6, PhysicalKey::RightBracket},
-            {VK_OEM_5, PhysicalKey::Backslash}, {VK_OEM_1, PhysicalKey::Semicolon},
-            {VK_OEM_7, PhysicalKey::Quote}, {VK_OEM_COMMA, PhysicalKey::Comma},
-            {VK_OEM_PERIOD, PhysicalKey::Period}, {VK_OEM_2, PhysicalKey::Slash},
-            {VK_OEM_3, PhysicalKey::Grave}, {VK_DELETE, PhysicalKey::ForwardDelete}
-        };
+        const HKL layout = foregroundLayout();
+        if (layout != asyncLayout_) {
+            asyncLayout_ = layout;
+            asyncVirtualKeys_.fill(0);
+            static constexpr UINT virtualKeys[] = {
+                'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M',
+                'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z',
+                '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
+                VK_SPACE, VK_RETURN, VK_BACK, VK_TAB, VK_ESCAPE, VK_CAPITAL,
+                VK_LSHIFT, VK_RSHIFT, VK_LCONTROL, VK_RCONTROL, VK_LMENU, VK_RMENU, VK_LWIN, VK_RWIN,
+                VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_DELETE,
+                VK_F1, VK_F2, VK_F3, VK_F4, VK_F5, VK_F6, VK_F7, VK_F8, VK_F9, VK_F10, VK_F11, VK_F12,
+                VK_OEM_1, VK_OEM_PLUS, VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PERIOD, VK_OEM_2,
+                VK_OEM_3, VK_OEM_4, VK_OEM_5, VK_OEM_6, VK_OEM_7, VK_OEM_8, VK_OEM_102
+            };
+            // Virtual letters move with the layout. Use the same physical identity as Raw Input.
+            for (UINT vk : virtualKeys) {
+                const auto key = mapVirtualKeyToPhysical(vk, layout);
+                if (key != PhysicalKey::None) asyncVirtualKeys_[static_cast<size_t>(key)] = vk;
+            }
+            for (size_t i = 0; i < asyncVirtualKeys_.size(); ++i) {
+                keyLegends_[i] = layoutKeyBadgeLabel(asyncVirtualKeys_[i], layout);
+            }
+        }
 
-        bool rawIdle = (now - lastRawKbTime_) > 0.25;
-        for (const auto& e : kTable) {
-            bool isDown = (GetAsyncKeyState(e.vk) & 0x8000) != 0;
-            bool inRaw = rawKeys_.count(e.key) > 0;
-            bool inAsync = asyncKeys_.count(e.key) > 0;
+        // A foreground layout change can move a held VK to another physical key.
+        // Keep its original binding until release so polling cannot count it twice.
+        std::array<bool, 256> held{};
+        for (auto key : activeKeys) held[heldVirtualKeys_[static_cast<size_t>(key)]] = true;
+        for (size_t index = 0; index < asyncVirtualKeys_.size(); ++index) {
+            const UINT bound = heldVirtualKeys_[index];
+            const UINT vk = bound ? bound : asyncVirtualKeys_[index];
+            if (!bound && held[vk] && vk) continue;
+            const auto key = static_cast<PhysicalKey>(index);
+            const bool inAsync = asyncKeys_.count(key) > 0;
+            if (!vk && !inAsync) continue;
+            bool isDown = vk && (GetAsyncKeyState(vk) & 0x8000) != 0;
+            bool inRaw = rawKeys_.count(key) > 0;
             bool rawStale = false;
-            if (inRaw) {
-                auto it = rawKeyDownTime_.find(e.key);
-                rawStale = rawIdle || (it == rawKeyDownTime_.end()) || ((now - it->second) > 0.25);
+            if (vk && inRaw) {
+                auto it = rawKeyDownTime_.find(key);
+                rawStale = it == rawKeyDownTime_.end() || now - it->second > 0.25;
             }
             if (isDown && !inRaw && !inAsync) {
-                asyncKeys_.insert(e.key);
-                recomputeUnifiedKeys(e.key);
+                asyncKeys_.insert(key);
+                recomputeUnifiedKeys(key, vk, layout);
             } else if (!isDown && (inAsync || rawStale)) {
-                asyncKeys_.erase(e.key);
+                asyncKeys_.erase(key);
                 if (rawStale) {
-                    rawKeys_.erase(e.key);
-                    rawKeyDownTime_.erase(e.key);
+                    rawKeys_.erase(key);
+                    rawKeyDownTime_.erase(key);
                 }
-                recomputeUnifiedKeys(e.key);
+                recomputeUnifiedKeys(key);
             }
         }
 
@@ -448,10 +470,14 @@ private:
         }
     }
 
-    void recomputeUnifiedKeys(PhysicalKey key) {
+    void recomputeUnifiedKeys(PhysicalKey key, UINT vk = 0, HKL layout = nullptr) {
         bool wasActive = activeKeys.count(key) > 0;
         bool isNowActive = (rawKeys_.count(key) > 0) || (asyncKeys_.count(key) > 0);
         if (isNowActive && !wasActive) {
+            // Raw Input may provide a generic modifier. Poll its left/right mapping instead.
+            if (vk != VK_SHIFT && vk != VK_CONTROL && vk != VK_MENU) {
+                heldVirtualKeys_[static_cast<size_t>(key)] = vk;
+            }
             activeKeys.insert(key);
             pressedOrder.erase(std::remove(pressedOrder.begin(), pressedOrder.end(), key), pressedOrder.end());
             pressedOrder.push_back(key);
@@ -459,8 +485,9 @@ private:
             lastKeyActivityTime = now;
             recentKeyTimes_.push_back(now);
             totalKeystrokesToday++;
-            if (onKeyDown) onKeyDown(key);
+            if (onKeyDown) onKeyDown(key, vk, layout);
         } else if (!isNowActive && wasActive) {
+            heldVirtualKeys_[static_cast<size_t>(key)] = 0;
             activeKeys.erase(key);
             pressedOrder.erase(std::remove(pressedOrder.begin(), pressedOrder.end(), key), pressedOrder.end());
             if (onKeyUp) onKeyUp(key);

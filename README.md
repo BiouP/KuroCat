@@ -42,7 +42,7 @@ KuroCat tape par petites rafales, lève les yeux pendant une pause de réflexion
   <img src="assets/demo_codex.gif" width="480" alt="KuroCat tape au clavier, réfléchit, puis s’étire quand une coche verte apparaît"/>
 </p>
 
-Cette séquence simule une tâche Codex. Sous Linux et dans la version Windows compilée depuis cette branche, vous pouvez lancer un aperçu ou suivre les sessions locales en direct. Si plusieurs tâches sont en cours, le chat continue de travailler jusqu’à la fin de la dernière. Une interruption arrête la tâche concernée sans afficher la coche verte.
+Cette séquence simule une tâche Codex. Sous Linux et Windows, vous pouvez lancer un aperçu ou suivre les sessions locales en direct. Si plusieurs tâches sont en cours, le chat continue de travailler jusqu’à la fin de la dernière. Une interruption arrête la tâche concernée sans afficher la coche verte.
 
 ## Ce que fait KuroCat
 
@@ -169,7 +169,7 @@ Dans **Réglages → Interactions et effets**, cliquez sur **Aperçu** pour essa
 
 Pour suivre l’activité de Codex sur la même machine, utilisez Python 3 pour générer la configuration des hooks.
 
-**Windows natif.** La version publiée `v1.4.6-fr.1` ne comprend pas encore cette fonction sous Windows. Depuis les sources, compilez l’application puis lancez `py -3 .\linux\codex-hook.py --config` dans PowerShell à la racine du dépôt. Si vous utilisez une archive `KuroCat-Windows-x64.zip` contenant le script, décompressez-la dans un dossier permanent et lancez la commande suivante depuis ce dossier.
+**Windows natif.** Depuis la version `v1.4.6-fr.2`, l’archive `KuroCat-Windows-x64.zip` contient le script. Décompressez-la dans un dossier permanent et lancez la commande suivante dans PowerShell depuis ce dossier. Si vous compilez depuis les sources, utilisez `py -3 .\linux\codex-hook.py --config` à la racine du dépôt.
 
 ```powershell
 py -3 .\codex-hook.py --config

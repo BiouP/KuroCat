@@ -25,7 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var lastAnnouncedHour: Int = -1
 
     private var currentAppVersion: String {
-        Bundle.main.infoDictionary?["KuroCatReleaseVersion"] as? String ?? "1.4.6-fr.1"
+        Bundle.main.infoDictionary?["KuroCatReleaseVersion"] as? String ?? "1.4.6-fr.2"
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
